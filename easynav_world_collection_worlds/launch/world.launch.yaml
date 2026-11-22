@@ -1,0 +1,52 @@
+# Copyright 2026 Intelligent Robotics Lab
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Gazebo server (+ optional client) and the /clock bridge, no robots.
+
+launch:
+- arg:
+    name: world
+    description: Gazebo world file
+- arg: {name: gui, default: 'true', description: Set to false to run Gazebo headless}
+
+- set_env:
+    name: GZ_SIM_SYSTEM_PLUGIN_PATH
+    value: $(env GZ_SIM_SYSTEM_PLUGIN_PATH ''):$(env LD_LIBRARY_PATH '')
+
+# The server is started without a shell (gz_sim.launch.py uses one), so the launch's
+# signals reach it directly.
+- executable:
+    name: gz_server
+    cmd: gz sim -r -s $(var world)
+    output: screen
+# "gz sim -g" starts the GUI client through "sh -c" and does not pass signals on, so the
+# window would outlive the launch. bash runs it in its own process group (set -m): on
+# SIGINT it sends SIGTERM to the whole group once (Ctrl+C delivers a second SIGINT, which
+# is ignored), waits until the client has closed (it takes a few seconds) and exits with
+# 0; if the launch escalates to SIGTERM, the group is killed.
+- executable:
+    if: $(var gui)
+    name: gz_gui
+    cmd: bash -c 'set -m; gz sim -g & p=$!; trap "trap true INT; kill -TERM -- -$p; wait $p; while kill -0 -- -$p 2>/dev/null; do sleep 0.2; done; exit 0" INT; trap "kill -KILL -- -$p" TERM; wait $p'
+    sigterm_timeout: 10.0
+    output: screen
+
+- node:
+    pkg: ros_gz_bridge
+    exec: parameter_bridge
+    name: bridge_ros_gz_clock
+    output: screen
+    param:
+    - {name: config_file, value: $(find-pkg-share easynav_world_collection_worlds)/config/bridge/clock_bridge.yaml}
+    - {name: use_sim_time, value: true}
